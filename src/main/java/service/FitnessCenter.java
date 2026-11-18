@@ -1,11 +1,15 @@
+
 package service;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import model.Client;
 import model.Training;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import repository.TrainingRepository;
-//import java.util.*;
 
 public class FitnessCenter {
 
@@ -14,24 +18,54 @@ public class FitnessCenter {
 
     private final TrainingRepository repository;
 
+    private final Counter operationsCounter;
+    private final Counter successCounter;
+    private final Counter errorCounter;
+    private final Timer operationTimer;
+
     public FitnessCenter(TrainingRepository repository) {
+        this(repository, new SimpleMeterRegistry());
+    }
+
+    public FitnessCenter(TrainingRepository repository, MeterRegistry registry) {
         this.repository = repository;
+
+        this.operationsCounter = Counter.builder("application.operations")
+                .description("Total number of registration attempts")
+                .register(registry);
+
+        this.successCounter = Counter.builder("application.operations.success")
+                .description("Number of successful registrations")
+                .register(registry);
+
+        this.errorCounter = Counter.builder("application.operations.error")
+                .description("Number of unsuccessful registrations")
+                .register(registry);
+
+        this.operationTimer = Timer.builder("application.operation.duration")
+                .description("Registration operation duration")
+                .register(registry);
     }
 
     public boolean registerClient(int trainingId, Client client) {
+        operationsCounter.increment();
 
-        logger.info("Попытка записи клиента {} на тренировку {}",
-                client.getName(), trainingId);
+        return operationTimer.record(() ->
+                registerClientInternal(trainingId, client));
+    }
 
+    private boolean registerClientInternal(int trainingId, Client client) {
         Training training = repository.findById(trainingId);
 
         if (training == null) {
+            errorCounter.increment();
             logger.warn("Тренировка с ID {} не найдена", trainingId);
             return false;
         }
 
         if (training.getParticipants().size() >= training.getMaxParticipants()) {
-            logger.warn("Нет свободных мест на тренировке ID {}", trainingId);
+            errorCounter.increment();
+            logger.warn("Нет свободных мест на тренировке ID: {}", trainingId);
             return false;
         }
 
@@ -39,14 +73,17 @@ public class FitnessCenter {
                 .anyMatch(c -> c.getId() == client.getId());
 
         if (alreadyEnrolled) {
-            logger.warn("Клиент {} уже записан на тренировку {}",
+            errorCounter.increment();
+            logger.warn("Клиент {} уже записан на тренировку ID: {}",
                     client.getName(), trainingId);
             return false;
         }
 
         training.getParticipants().add(client);
 
-        logger.info("Клиент {} успешно записан на тренировку {}",
+        successCounter.increment();
+
+        logger.info("Клиент {} успешно записан на тренировку ID: {}",
                 client.getName(), trainingId);
 
         return true;
