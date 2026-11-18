@@ -11,6 +11,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import repository.TrainingRepository;
 
+
 public class FitnessCenter {
 
     private static final Logger logger =
@@ -22,6 +23,7 @@ public class FitnessCenter {
     private final Counter successCounter;
     private final Counter errorCounter;
     private final Timer operationTimer;
+    private final Counter noAvailableSeatsCounter;
 
     public FitnessCenter(TrainingRepository repository) {
         this(repository, new SimpleMeterRegistry());
@@ -42,9 +44,15 @@ public class FitnessCenter {
                 .description("Number of unsuccessful registrations")
                 .register(registry);
 
+        this.noAvailableSeatsCounter =
+                Counter.builder("application.registrations.no_available_seats")
+                        .description("Registration attempts when training is full")
+                        .register(registry);
+
         this.operationTimer = Timer.builder("application.operation.duration")
                 .description("Registration operation duration")
                 .register(registry);
+
     }
 
     public boolean registerClient(int trainingId, Client client) {
@@ -65,6 +73,7 @@ public class FitnessCenter {
 
         if (training.getParticipants().size() >= training.getMaxParticipants()) {
             errorCounter.increment();
+            noAvailableSeatsCounter.increment();
             logger.warn("Нет свободных мест на тренировке ID: {}", trainingId);
             return false;
         }

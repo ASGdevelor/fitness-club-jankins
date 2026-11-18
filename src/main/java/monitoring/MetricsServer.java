@@ -20,7 +20,7 @@ public class MetricsServer {
         this.registry = registry;
 
         server = HttpServer.create(
-                new InetSocketAddress("0.0.0.0", 8080), 0);
+                new InetSocketAddress("0.0.0.0", 8081), 0);
 
         server.createContext("/metrics", exchange -> {
             String response = registry.scrape();
@@ -43,7 +43,7 @@ public class MetricsServer {
 
     public void start() {
         server.start();
-        System.out.println("Metrics endpoint: http://localhost:8080/metrics");
+        System.out.println("Metrics endpoint: http://localhost:8081/metrics");
     }
 
     public void stop() {
