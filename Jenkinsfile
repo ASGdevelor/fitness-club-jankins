@@ -25,22 +25,28 @@ pipeline {
             }
         }
 
-        stage('Configuration Validation') {
-            steps {
-                echo "Проверка конфигурации: ${params.APP_ENV}"
-
-                bat """
-                    java -cp target\\classes config.ConfigCheckMain config\\${params.APP_ENV}.properties
-                """
-            }
-        }
-
         stage('Build') {
             steps {
                 echo 'Компиляция проекта'
                 bat '"D:\\IDEA\\IntelliJ IDEA 2026.2.2\\plugins\\maven-plugin\\lib\\maven3\\bin\\mvn.cmd" compile'
             }
         }
+
+
+        stage('Configuration Validation') {
+            steps {
+                script {
+                    def configFile = params.APP_ENV == 'test'
+                            ? 'config\\test.properties'
+                            : 'config\\dev.properties'
+
+                    echo "Проверка конфигурации: ${params.APP_ENV}"
+
+                    bat "java -cp target\\classes config.ConfigCheckMain ${configFile}"
+                }
+            }
+        }
+
 
         stage('Static Analysis') {
             steps {
