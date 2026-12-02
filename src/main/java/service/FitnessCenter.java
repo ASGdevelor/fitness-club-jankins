@@ -1,6 +1,7 @@
 
 package service;
 
+import config.ApplicationConfig;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
@@ -11,26 +12,36 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import repository.TrainingRepository;
 
-
 public class FitnessCenter {
 
     private static final Logger logger =
             LoggerFactory.getLogger(FitnessCenter.class);
 
     private final TrainingRepository repository;
+    private final ApplicationConfig config;
 
     private final Counter operationsCounter;
     private final Counter successCounter;
     private final Counter errorCounter;
     private final Timer operationTimer;
     private final Counter noAvailableSeatsCounter;
+    private final Counter clientBookingLimitCounter;
 
     public FitnessCenter(TrainingRepository repository) {
-        this(repository, new SimpleMeterRegistry());
+        this(repository, new SimpleMeterRegistry(), null);
     }
 
     public FitnessCenter(TrainingRepository repository, MeterRegistry registry) {
+        this(repository, registry, null);
+    }
+
+    public FitnessCenter(
+            TrainingRepository repository,
+            MeterRegistry registry,
+            ApplicationConfig config) {
+
         this.repository = repository;
+        this.config = config;
 
         this.operationsCounter = Counter.builder("application.operations")
                 .description("Total number of registration attempts")
@@ -49,10 +60,14 @@ public class FitnessCenter {
                         .description("Registration attempts when training is full")
                         .register(registry);
 
+        this.clientBookingLimitCounter =
+                Counter.builder("application.registrations.client_booking_limit")
+                        .description("Registration attempts exceeding client booking limit")
+                        .register(registry);
+
         this.operationTimer = Timer.builder("application.operation.duration")
                 .description("Registration operation duration")
                 .register(registry);
-
     }
 
     public boolean registerClient(int trainingId, Client client) {
@@ -63,18 +78,12 @@ public class FitnessCenter {
     }
 
     private boolean registerClientInternal(int trainingId, Client client) {
+
         Training training = repository.findById(trainingId);
 
         if (training == null) {
             errorCounter.increment();
             logger.warn("Тренировка с ID {} не найдена", trainingId);
-            return false;
-        }
-
-        if (training.getParticipants().size() >= training.getMaxParticipants()) {
-            errorCounter.increment();
-            noAvailableSeatsCounter.increment();
-            logger.warn("Нет свободных мест на тренировке ID: {}", trainingId);
             return false;
         }
 
@@ -86,6 +95,40 @@ public class FitnessCenter {
             logger.warn("Клиент {} уже записан на тренировку ID: {}",
                     client.getName(), trainingId);
             return false;
+        }
+
+        int maxParticipants = training.getMaxParticipants();
+
+        if (config != null) {
+            maxParticipants = Math.min(
+                    maxParticipants,
+                    config.getMaxTrainingParticipants());
+        }
+
+        if (training.getParticipants().size() >= maxParticipants) {
+            errorCounter.increment();
+            noAvailableSeatsCounter.increment();
+            logger.warn("Нет свободных мест на тренировке ID: {}", trainingId);
+            return false;
+        }
+
+        if (config != null) {
+            long activeBookings = repository.findAll().stream()
+                    .flatMap(t -> t.getParticipants().stream())
+                    .filter(c -> c.getId() == client.getId())
+                    .count();
+
+            if (activeBookings >= config.getMaxActiveBookingsPerClient()) {
+                errorCounter.increment();
+                clientBookingLimitCounter.increment();
+
+                logger.warn(
+                        "Клиент {} превысил лимит активных записей: {}",
+                        client.getName(),
+                        config.getMaxActiveBookingsPerClient());
+
+                return false;
+            }
         }
 
         training.getParticipants().add(client);

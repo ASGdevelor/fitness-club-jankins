@@ -1,7 +1,9 @@
+
 package repository;
 
 import model.Training;
 
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -17,5 +19,10 @@ public class InMemoryTrainingRepository implements TrainingRepository {
     @Override
     public Training findById(int id) {
         return trainings.get(id);
+    }
+
+    @Override
+    public Collection<Training> findAll() {
+        return trainings.values();
     }
 }

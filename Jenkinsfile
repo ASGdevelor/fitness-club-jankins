@@ -1,6 +1,12 @@
 pipeline {
     agent any
-
+    parameters {
+        choice(
+            name: 'APP_ENV',
+            choices: ['dev', 'test'],
+            description: 'Выберите конфигурацию приложения'
+        )
+    }
     stages {
 
         stage('Check workspace') {
@@ -16,6 +22,16 @@ pipeline {
             steps {
                 bat '"D:\\IDEA\\IntelliJ IDEA 2026.2.2\\plugins\\maven-plugin\\lib\\maven3\\bin\\mvn.cmd" help:evaluate -Dexpression=project.artifactId -q -DforceStdout'
                 bat '"D:\\IDEA\\IntelliJ IDEA 2026.2.2\\plugins\\maven-plugin\\lib\\maven3\\bin\\mvn.cmd" help:evaluate -Dexpression=project.version -q -DforceStdout'
+            }
+        }
+
+        stage('Configuration Validation') {
+            steps {
+                echo "Проверка конфигурации: ${params.APP_ENV}"
+
+                bat """
+                    java -cp target\\classes config.ConfigCheckMain config\\${params.APP_ENV}.properties
+                """
             }
         }
 
@@ -37,6 +53,20 @@ pipeline {
             steps {
                 echo 'Запуск автоматических тестов'
                 bat '"D:\\IDEA\\IntelliJ IDEA 2026.2.2\\plugins\\maven-plugin\\lib\\maven3\\bin\\mvn.cmd" test'
+            }
+        }
+
+        stage('Admin Secret Configuration') {
+            steps {
+                withCredentials([
+                    string(
+                        credentialsId: 'fitness-admin-secret',
+                        variable: 'FITNESS_ADMIN_SECRET'
+                    )
+                ]) {
+                    bat 'if not defined FITNESS_ADMIN_SECRET exit /b 1'
+                    echo 'Административный секрет успешно подключен'
+                }
             }
         }
 

@@ -1,4 +1,5 @@
 
+import config.ApplicationConfig;
 import io.micrometer.prometheusmetrics.PrometheusConfig;
 import io.micrometer.prometheusmetrics.PrometheusMeterRegistry;
 import model.Client;
@@ -12,8 +13,6 @@ import repository.TrainingRepository;
 import service.FitnessCenter;
 
 import java.io.IOException;
-import java.io.InputStream;
-import java.util.Properties;
 
 public class Main {
 
@@ -22,70 +21,86 @@ public class Main {
 
     public static void main(String[] args) {
 
-        Properties properties = new Properties();
-
-        try (InputStream input = Main.class
-                .getClassLoader()
-                .getResourceAsStream("application.properties")) {
-
-            if (input == null) {
-                logger.error("Файл application.properties не найден!");
-                return;
-            }
-
-            properties.load(input);
+        try {
+            // Загружаем внешнюю конфигурацию
+            ApplicationConfig config = ApplicationConfig.load();
 
             logger.info("Фитнес-клуб запущен!");
-            logger.info("Название: {}", properties.getProperty("app.name"));
-            logger.info("Среда: {}", properties.getProperty("app.environment"));
+            logger.info("Среда: {}", config.getEnvironment());
+            logger.info("Максимум участников тренировки: {}",
+                    config.getMaxTrainingParticipants());
+            logger.info("Максимум активных записей клиента: {}",
+                    config.getMaxActiveBookingsPerClient());
 
-            // общий реестр метрик Prometheus
+            // Общий реестр метрик Prometheus
             PrometheusMeterRegistry registry =
                     new PrometheusMeterRegistry(PrometheusConfig.DEFAULT);
 
-            //  репозиторий тренировок
+            // Репозиторий тренировок
             TrainingRepository repository =
                     new InMemoryTrainingRepository();
 
-
             Trainer trainer = new Trainer(1, "Anna");
 
-
-            Training yoga = new Training(1, "Yoga", trainer, 5);
-            Training pilates = new Training(2, "Pilates", trainer, 2);
-
+            // Тренировка для демонстрации ограничения вместимости
+            Training yoga = new Training(
+                    1,
+                    "Yoga",
+                    trainer,
+                    config.getMaxTrainingParticipants()
+            );
 
             repository.save(yoga);
-            repository.save(pilates);
 
-            // Prometheus
+            // Создаём дополнительные тренировки
+            // для демонстрации ограничения записей клиента
+            int maxBookings = config.getMaxActiveBookingsPerClient();
+
+            for (int i = 2; i <= maxBookings + 2; i++) {
+                Training training = new Training(
+                        i,
+                        "Training " + i,
+                        trainer,
+                        config.getMaxTrainingParticipants()
+                );
+
+                repository.save(training);
+            }
+
+            // Передаём конфигурацию в FitnessCenter
             FitnessCenter fitnessCenter =
-                    new FitnessCenter(repository, registry);
+                    new FitnessCenter(repository, registry, config);
 
+            // Демонстрация ограничения вместимости
+            logger.info("Демонстрация ограничения вместимости");
 
+            for (int i = 1;
+                 i <= config.getMaxTrainingParticipants();
+                 i++) {
+
+                fitnessCenter.registerClient(
+                        1,
+                        new Client(100 + i, "Client" + i)
+                );
+            }
+
+            // Следующая запись должна быть отклонена
             fitnessCenter.registerClient(
-                    1, new Client(101, "Ivan"));
+                    1,
+                    new Client(999, "Overflow Client")
+            );
 
+            // Демонстрация ограничения активных записей клиента
+            logger.info("Демонстрация ограничения записей клиента");
 
-            fitnessCenter.registerClient(
-                    1, new Client(101, "Ivan"));
+            Client testClient = new Client(500, "Test Client");
 
+            for (int i = 2; i <= maxBookings + 1; i++) {
+                fitnessCenter.registerClient(i, testClient);
+            }
 
-            fitnessCenter.registerClient(
-                    999, new Client(102, "Petr"));
-
-
-            fitnessCenter.registerClient(
-                    2, new Client(103, "Alex"));
-
-            fitnessCenter.registerClient(
-                    2, new Client(104, "Maria"));
-
-
-            fitnessCenter.registerClient(
-                    2, new Client(105, "Dmitry"));
-
-            fitnessCenter.registerClient(1, new Client(106, "Olga"));
+            // Попытка превысить лимит
+            fitnessCenter.registerClient(maxBookings + 2, testClient);
 
             logger.info("Демонстрационные операции выполнены!");
 
@@ -95,9 +110,10 @@ public class Main {
 
             logger.info("Мониторинг запущен!");
 
+        } catch (IllegalArgumentException e) {
+            logger.error("Ошибка конфигурации: {}", e.getMessage(), e);
         } catch (IOException e) {
-            logger.error(
-                    "Ошибка загрузки конфигурации или запуска сервера", e);
+            logger.error("Ошибка запуска сервера метрик", e);
         }
     }
 }
