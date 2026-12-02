@@ -12,6 +12,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import repository.TrainingRepository;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+
 public class FitnessCenter {
 
     private static final Logger logger =
@@ -19,6 +22,7 @@ public class FitnessCenter {
 
     private final TrainingRepository repository;
     private final ApplicationConfig config;
+    private final String adminSecret;
 
     private final Counter operationsCounter;
     private final Counter successCounter;
@@ -31,7 +35,9 @@ public class FitnessCenter {
         this(repository, new SimpleMeterRegistry(), null);
     }
 
-    public FitnessCenter(TrainingRepository repository, MeterRegistry registry) {
+    public FitnessCenter(
+            TrainingRepository repository,
+            MeterRegistry registry) {
         this(repository, registry, null);
     }
 
@@ -39,15 +45,30 @@ public class FitnessCenter {
             TrainingRepository repository,
             MeterRegistry registry,
             ApplicationConfig config) {
+        this(
+                repository,
+                registry,
+                config,
+                System.getenv("FITNESS_ADMIN_SECRET")
+        );
+    }
+
+    public FitnessCenter(
+            TrainingRepository repository,
+            MeterRegistry registry,
+            ApplicationConfig config,
+            String adminSecret) {
 
         this.repository = repository;
         this.config = config;
+        this.adminSecret = adminSecret;
 
         this.operationsCounter = Counter.builder("application.operations")
                 .description("Total number of registration attempts")
                 .register(registry);
 
-        this.successCounter = Counter.builder("application.operations.success")
+        this.successCounter = Counter.builder(
+                        "application.operations.success")
                 .description("Number of successful registrations")
                 .register(registry);
 
@@ -55,15 +76,16 @@ public class FitnessCenter {
                 .description("Number of unsuccessful registrations")
                 .register(registry);
 
-        this.noAvailableSeatsCounter =
-                Counter.builder("application.registrations.no_available_seats")
-                        .description("Registration attempts when training is full")
-                        .register(registry);
+        this.noAvailableSeatsCounter = Counter.builder(
+                        "application.registrations.no_available_seats")
+                .description("Registration attempts when training is full")
+                .register(registry);
 
-        this.clientBookingLimitCounter =
-                Counter.builder("application.registrations.client_booking_limit")
-                        .description("Registration attempts exceeding client booking limit")
-                        .register(registry);
+        this.clientBookingLimitCounter = Counter.builder(
+                        "application.registrations.client_booking_limit")
+                .description(
+                        "Registration attempts exceeding client booking limit")
+                .register(registry);
 
         this.operationTimer = Timer.builder("application.operation.duration")
                 .description("Registration operation duration")
@@ -139,5 +161,52 @@ public class FitnessCenter {
                 client.getName(), trainingId);
 
         return true;
+    }
+
+    public boolean cancelRegistration(
+            int trainingId,
+            int clientId,
+            String suppliedSecret) {
+
+        if (!isValidAdminSecret(suppliedSecret)) {
+            logger.warn("Отмена записи отклонена: неверный административный секрет");
+            return false;
+        }
+
+        Training training = repository.findById(trainingId);
+
+        if (training == null) {
+            logger.warn(
+                    "Отмена записи отклонена: тренировка с ID {} не найдена",
+                    trainingId);
+            return false;
+        }
+
+        boolean removed = training.getParticipants().removeIf(
+                client -> client.getId() == clientId);
+
+        if (!removed) {
+            logger.warn(
+                    "Отмена записи отклонена: клиент {} не записан на тренировку {}",
+                    clientId, trainingId);
+            return false;
+        }
+
+        logger.info(
+                "Администратор отменил запись клиента {} на тренировку {}",
+                clientId, trainingId);
+
+        return true;
+    }
+
+    private boolean isValidAdminSecret(String suppliedSecret) {
+        if (adminSecret == null || adminSecret.isBlank()
+                || suppliedSecret == null || suppliedSecret.isBlank()) {
+            return false;
+        }
+
+        return MessageDigest.isEqual(
+                adminSecret.getBytes(StandardCharsets.UTF_8),
+                suppliedSecret.getBytes(StandardCharsets.UTF_8));
     }
 }

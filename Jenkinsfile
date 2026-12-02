@@ -76,6 +76,19 @@ pipeline {
             }
         }
 
+        stage('Admin Cancellation Test') {
+            steps {
+                withCredentials([
+                    string(
+                        credentialsId: 'fitness-admin-secret',
+                        variable: 'FITNESS_ADMIN_SECRET'
+                    )
+                ]) {
+                    bat '"D:\\IDEA\\IntelliJ IDEA 2026.2.2\\plugins\\maven-plugin\\lib\\maven3\\bin\\mvn.cmd" -Dtest=FitnessCenterTest#testCancelRegistrationUsingEnvironmentSecret test'
+                }
+            }
+        }
+
         stage('Package') {
             steps {
                 echo 'Создание JAR-файла'
